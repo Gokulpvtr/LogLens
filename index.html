@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Privacy by design: this policy forbids the page from making ANY network request
+       (no fetch, no XHR, no WebSocket, no external scripts, fonts or images). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>LogLens by ZynSpectra</title>
+  <meta name="author" content="ZynSpectra">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>LogLens</h1>
+          <p class="subtitle">Windows event log triage by ZynSpectra</p>
+        </div>
+      </div>
+      <nav aria-label="Page sections">
+        <ul class="nav-list">
+          <li><a href="#upload">Load events</a></li>
+          <li><a href="#event-reference">Event ID reference</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <div class="privacy" role="note">
+    <div class="wrap">
+      <strong>Private by design.</strong>
+      Your Windows security logs are analysed locally in your browser. Files are not uploaded or transmitted anywhere.
+    </div>
+  </div>
+
+  <main id="main" class="wrap">
+    <noscript><p class="error-box">LogLens needs JavaScript to analyse files in your browser. Nothing is ever sent to a server.</p></noscript>
+
+    <section id="upload" aria-labelledby="upload-title">
+      <h2 id="upload-title">See what happened on your Windows machine</h2>
+      <p class="lead">Load your own Security log and LogLens points out what deserves a closer look. Everything stays in your browser.</p>
+
+      <div id="dropzone" class="dropzone">
+        <p class="dz-title">Drag and drop a CSV file here</p>
+        <p class="dz-or">or</p>
+        <label class="btn btn-primary" for="file-input">Choose CSV file</label>
+        <input id="file-input" class="sr-only" type="file" accept=".csv,.txt,text/csv,text/plain">
+        <p class="dz-hint">Event Viewer CSV or PowerShell <code>Export-Csv</code> output. Raw .evtx files are not supported.</p>
+      </div>
+
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+      <div id="error" class="error-box" role="alert" hidden></div>
+
+      <p class="live"><button type="button" class="btn" id="live-btn">Watch a live file</button> <span class="muted">Run live.ps1, then pick live-events.csv. Chrome or Edge.</span></p>
+      <details class="how-to">
+        <summary>How to export events from Windows</summary>
+        <ol>
+          <li>Open <strong>Event Viewer</strong> (search for it in the Start menu).</li>
+          <li>Go to <strong>Windows Logs → Security</strong>.</li>
+          <li>Select or filter (<em>Filter Current Log…</em>) the events you want to investigate.</li>
+          <li>Choose <strong>Action → Save Filtered Log File As…</strong> and pick the CSV type, where your Windows version offers it.</li>
+          <li>Upload the CSV here.</li>
+        </ol>
+        <p><strong>Important:</strong> in many Windows versions the Event Viewer CSV does <em>not</em> include the <code>Message</code> text, and without it the tool cannot see account names, IP addresses or group names. If your file has no Message column, use this PowerShell command instead (open PowerShell <em>as Administrator</em>):</p>
+        <pre id="ps-code" class="code" tabindex="0">Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4624,4625,4688,4720,4726,4728,4732,1102,4740,4724,4698,4719 } -MaxEvents 5000 |
+  Select-Object @{n='TimeCreated';e={$_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')}}, Id, LevelDisplayName, ProviderName, TaskDisplayName, MachineName, Message |
+  Export-Csv "$env:USERPROFILE\Desktop\security-events.csv" -NoTypeInformation -Encoding UTF8</pre>
+        <p><button type="button" class="btn btn-small" id="copy-ps">Copy command</button> <span id="copy-status" class="muted" role="status" aria-live="polite"></span></p>
+        <p class="muted">This writes unambiguous dates (yyyy-mm-dd). Event 4688 only appears if process-creation auditing is enabled; 4104 lives in the PowerShell Operational log and 7045 in the System log. Only export logs from systems you own or are authorised to investigate.</p>
+      </details>
+    </section>
+
+    <section id="settings" aria-labelledby="settings-title">
+      <details><summary id="settings-title">Detection settings</summary>
+      <p class="muted">Security thresholds vary by environment. These values are educational defaults rather than universal SOC detection rules.</p>
+      <div class="settings-grid">
+        <div class="field">
+          <label for="set-threshold">Failed login threshold</label>
+          <input id="set-threshold" type="number" min="2" max="100000" step="1" value="5" inputmode="numeric">
+          <p class="help" id="help-threshold">Failed logons (4625) for one account needed to raise an alert. Default 5.</p>
+        </div>
+        <div class="field">
+          <label for="set-window">Failed login time window (minutes)</label>
+          <input id="set-window" type="number" min="1" max="100000" step="1" value="10" inputmode="numeric" aria-describedby="help-window">
+          <p class="help" id="help-window">Failures must happen within this many minutes. Default 10.</p>
+        </div>
+        <div class="field field-check">
+          <input id="set-usewindow" type="checkbox" checked>
+          <label for="set-usewindow">Use the time window</label>
+          <p class="help">When off, all failures for an account in the file are counted together.</p>
+        </div>
+      </div>
+      <p id="window-note" class="note" role="status" aria-live="polite"></p>
+      <button type="button" class="btn" id="reset-defaults">Reset defaults</button></details>
+    </section>
+
+    <section id="results" hidden aria-labelledby="results-title">
+      <h2 id="results-title" tabindex="-1">Triage report</h2>
+      <div id="summary" class="summary"></div>
+      <div id="warnings"></div>
+      <p class="actions"><button type="button" class="btn btn-primary" id="export-btn">Export findings (CSV)</button> <button type="button" class="btn" id="print-btn">Print or save PDF</button></p>
+
+      <h3>Dashboard</h3>
+      <dl id="stat-grid" class="stat-grid"></dl>
+      <div class="panel-grid">
+        <div id="panel-accounts" class="panel"></div>
+        <div id="panel-failed" class="panel"></div>
+        <div id="panel-ids" class="panel"></div>
+      </div>
+
+      <h3>Timeline of noteworthy activity</h3>
+      <div id="timeline"></div>
+
+      <h3 id="findings-title">Findings</h3>
+      <p class="muted">Each finding is a reason to investigate, not proof that an attacker is present. The investigation score is an educational prioritisation aid, not a probability.</p>
+      <form id="filter-form" class="filters" role="search" aria-label="Filter findings and events">
+        <div class="field">
+          <label for="f-search">Search</label>
+          <input id="f-search" type="search" autocomplete="off" placeholder="Account, IP, text…">
+        </div>
+        <div class="field">
+          <label for="f-eventid">Event ID</label>
+          <select id="f-eventid"></select>
+        </div>
+        <div class="field">
+          <label for="f-account">Account</label>
+          <select id="f-account"></select>
+        </div>
+        <div class="field">
+          <label for="f-severity">Severity</label>
+          <select id="f-severity">
+            <option value="">All severities</option>
+            <option>High</option>
+            <option>Medium</option>
+            <option>Low</option>
+            <option>Informational</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-ip">Source IP</label>
+          <select id="f-ip"></select>
+        </div>
+        <div class="field">
+          <label for="f-type">Event type</label>
+          <select id="f-type"></select>
+        </div>
+        <div class="field field-btn">
+          <button type="button" class="btn" id="f-reset">Clear filters</button>
+        </div>
+      </form>
+      <p id="filter-count" class="muted" role="status" aria-live="polite"></p>
+      <div id="alerts-list" class="alerts"></div>
+
+      <h3>Administrative / Privilege Activity</h3>
+      <div id="admin-summary"></div>
+
+      <h3>All events</h3>
+      <div id="events-wrap"></div>
+    </section>
+
+    <section id="event-reference" aria-labelledby="ref-title">
+      <details><summary id="ref-title">Event ID reference</summary>
+      <p class="muted">The few Event IDs LogLens recognises, in plain English. Windows has hundreds more.</p>
+      <div class="table-scroll">
+        <table id="ref-table">
+          <caption class="sr-only">Windows Event IDs recognised by LogLens</caption>
+          <thead><tr><th scope="col">Event ID</th><th scope="col">Name</th><th scope="col">In plain English</th><th scope="col">Default priority</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div></details>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p><strong>LogLens</strong> is created and owned by <strong>ZynSpectra</strong>.</p>
+      <p>Educational SOC triage tool. Findings indicate activity that may deserve investigation and do not prove malicious behaviour.</p>
+      <p>Only analyse logs from systems you own or are authorised to investigate.</p>
+      <p class="muted">LogLens makes no network requests, sets no cookies and stores nothing. Closing or reloading this page discards the loaded data.</p>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
